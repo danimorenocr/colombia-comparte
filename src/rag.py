@@ -4,13 +4,21 @@ from sentence_transformers import SentenceTransformer
 from docx import Document
 import uuid
 import os
+from pathlib import Path
+
+# =========================
+# 0. Rutas relativas
+# =========================
+BASE_DIR = Path(__file__).parent.parent
+DATA_DIR = BASE_DIR / "data"
+DB_DIR = BASE_DIR / "chroma_db"
 
 # =========================
 # 1. Modelo embeddings (LOCAL)
 # =========================
 model = SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2')
 
-file_path = r"C:\Users\danim\OneDrive\Documentos\U\Machine Learning\Proyecto Integrador Dani\Colombia_Comparte_contenido_limpio_RAG.docx"
+file_path = DATA_DIR / "Colombia_Comparte_contenido_limpio_RAG.docx"
 
 # =========================
 # 2. Leer Word
@@ -84,7 +92,7 @@ def create_metadata(chunk):
 # =========================
 # 5. ChromaDB persistente 🔥
 # =========================
-persist_directory = "./chroma_db"
+persist_directory = str(DB_DIR)
 
 client = chromadb.PersistentClient(path=persist_directory)
 

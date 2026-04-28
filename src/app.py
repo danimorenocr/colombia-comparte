@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+
+# Añadir src al path para imports
+sys.path.insert(0, str(Path(__file__).parent))
+
 from rag import query_rag
 from ollama_client import generate_answer
 
