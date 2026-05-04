@@ -1,15 +1,66 @@
 import requests
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "llama3.2:latest"
-REQUEST_TIMEOUT = 90
-FALLBACK_TIMEOUT = 120
-MAX_CONTEXT_CHARS = 1800
-MAX_HISTORY_CHARS = 900
-MAX_QUESTION_CHARS = 300
+# =========================
+# ⚙️ CONFIGURACIÓN
+# =========================
+OLLAMA_URL = "http://localhost:11434/api/generate"  # URL local de Ollama
+MODEL = "llama3.2:latest"  # Modelo LLM a usar
+REQUEST_TIMEOUT = 90  # Tiempo máximo para respuesta normal
+FALLBACK_TIMEOUT = 120  # Tiempo máximo para respuesta de fallback
+MAX_CONTEXT_CHARS = 1800  # Máx caracteres del contexto
+MAX_HISTORY_CHARS = 900  # Máx caracteres del historial
+MAX_QUESTION_CHARS = 300  # Máx caracteres de la pregunta
+
+# =========================
+# 🔴 PALABRAS PROHIBIDAS
+# =========================
+# Si menciona estas palabras → rechazar automáticamente
+REJECTED_KEYWORDS = [
+    "chiste", "cuento", "receta", "cómo hacer", "tutorial",
+    "consejo general", "opinión", "música", "película", "deportes",
+    "clima", "noticias", "historia", "matemática", "física",
+    "programación", "código", "ajedrez", "videojuego", "hora",
+    "temperatura", "arroz", "pollo", "comida", "cocina", "dinero",
+    "dinero", "prestamo", "deuda", "banco", "impuesto"
+]
+
+# =========================
+# 🟢 PALABRAS APROBADAS
+# =========================
+# Si menciona estas palabras → sí responder (es sobre Colombia Comparte)
+APPROVED_KEYWORDS = [
+    "edifica", "nodus", "top speakers", "colombia comparte",
+    "programa", "beneficio", "inscripción", "participante",
+    "público", "aliados", "actividades", "requisitos", "costo",
+    "fechas", "ubicación", "contacto", "llamada", "sesión",
+    "emprendimiento", "emprendedor", "negocio", "empresa", "startup",
+    "asesoramiento", "capacitación", "formación", "desarrollo", "taller",
+    "mentoring", "coaching", "apoyo", "ayuda", "consulta",
+    "sostenible", "productiva", "productivo", "económico", "bienestar"
+]
+
+
+def _should_reject_question(question):
+    """
+    RECHAZA preguntas que:
+    1. Contienen palabras prohibidas O
+    2. NO contienen palabras sobre Colombia Comparte
+    """
+    q_lower = question.lower().strip()
+    
+    # Rechazar si tiene palabra prohibida
+    if any(kw in q_lower for kw in REJECTED_KEYWORDS):
+        return True
+    
+    # Rechazar si NO tiene palabra aprobada
+    if not any(kw in q_lower for kw in APPROVED_KEYWORDS):
+        return True
+    
+    return False
 
 
 def _format_conversation_history(conversation_history):
+    """Convierte lista de mensajes a texto legible para el modelo"""
     if not conversation_history:
         return "No hay historial previo."
 
@@ -25,6 +76,7 @@ def _format_conversation_history(conversation_history):
 
 
 def _trim_text(text, max_chars):
+    """Limita el texto a máximo de caracteres, agregando ... al final"""
     text = (text or "").strip()
     if len(text) <= max_chars:
         return text
@@ -33,13 +85,19 @@ def _trim_text(text, max_chars):
 
 
 def _build_prompt(question, context_chunks, conversation_history, compact=False):
+    """
+    Construye el PROMPT que se envía a Ollama
+    Combina: instrucciones + contexto + historial + pregunta
+    """
     history = _format_conversation_history(conversation_history or [])
     context = "\n\n".join(context_chunks)
 
     if compact:
+        # Versión corta: menos contexto e historial
         history = _trim_text(history, 350)
         context = _trim_text(context, 900)
     else:
+        # Versión normal: más contexto e historial
         history = _trim_text(history, MAX_HISTORY_CHARS)
         context = _trim_text(context, MAX_CONTEXT_CHARS)
 
@@ -67,16 +125,19 @@ Termina con una pregunta breve que abra la conversación hacia otro aspecto rele
 
 
 def _request_ollama(prompt, timeout):
+    """
+    Envía el prompt a Ollama y obtiene la respuesta
+    """
     return requests.post(
         OLLAMA_URL,
         json={
             "model": MODEL,
             "prompt": prompt,
-            "stream": False,
-            "keep_alive": "20m",
+            "stream": False,  # No streaming: esperar respuesta completa
+            "keep_alive": "20m",  # Mantener modelo en memoria 20 minutos
             "options": {
-                "temperature": 0.4,
-                "num_predict": 180
+                "temperature": 0.4,  # Baja = respuestas más predecibles
+                "num_predict": 180  # Máx tokens a generar
             }
         },
         timeout=timeout
@@ -85,23 +146,37 @@ def _request_ollama(prompt, timeout):
 
 def generate_answer(question, context_chunks, conversation_history=None):
     """
-    Genera una respuesta usando Ollama
+    🎯 FUNCIÓN PRINCIPAL - Genera la respuesta del bot
+    
+    Flujo:
+    1. Checkear si pregunta está permitida
+    2. Si SÍ → enviar a Ollama con contexto
+    3. Si falla → fallback: enviar a Ollama SIN contexto
+    4. Si falla de nuevo → error message
     """
+    
+    # 🚫 FILTRO: Rechazar preguntas que no son sobre Colombia Comparte
+    if _should_reject_question(question):
+        return "Soy un asistente especializado en Colombia Comparte. No puedo ayudarte con eso. 😊\n\n¿Qué te gustaría saber sobre EDIFICA, NODUS o TOP SPEAKERS?"
 
     try:
+        # Construir prompt NORMAL con contexto
         prompt = _build_prompt(question, context_chunks, conversation_history, compact=False)
         response = _request_ollama(prompt, REQUEST_TIMEOUT)
         response.raise_for_status()
         return response.json()["response"]
+        
     except requests.exceptions.ReadTimeout:
+        # Si Ollama tardó mucho: FALLBACK con versión compacta
         try:
             short_history = (conversation_history or [])[-2:]
             compact_prompt = _build_prompt(question, context_chunks[:2], short_history, compact=True)
             response = _request_ollama(compact_prompt, FALLBACK_TIMEOUT)
             response.raise_for_status()
             return response.json()["response"]
+            
         except requests.exceptions.ReadTimeout:
-            return "Error conectando con Ollama: el modelo tardó demasiado en responder. Intenta de nuevo con una pregunta más corta."
+            return "El modelo tardó demasiado. Intenta de nuevo con una pregunta más corta."
         except Exception as e:
             return f"Error conectando con Ollama: {str(e)}"
 
