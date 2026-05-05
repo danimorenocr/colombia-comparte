@@ -3,3 +3,5 @@ sentence-transformers
 python-docx
 requests
 pyinstaller
+fastapi
+uvicorn
