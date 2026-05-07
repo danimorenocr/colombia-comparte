@@ -84,7 +84,7 @@ def _trim_text(text, max_chars):
     return text[: max_chars - 3].rstrip() + "..."
 
 
-def _build_prompt(question, context_chunks, conversation_history, compact=False):
+def _build_prompt(question, context_chunks, conversation_history, compact=False, country=None, language=None):
     """
     Construye el PROMPT que se envía a Ollama
     Combina: instrucciones + contexto + historial + pregunta
@@ -103,9 +103,16 @@ def _build_prompt(question, context_chunks, conversation_history, compact=False)
 
     question = _trim_text(question, MAX_QUESTION_CHARS)
 
-    return f"""
-Eres un asesor experto de Colombia Comparte.
+    prompt = f"""
+Eres un asesor experto de {country} Comparte.
+"""
 
+    if country and language:
+        prompt += f"\nTen en cuenta que el usuario te está escribiendo desde el país {country} y en el idioma {language}. Debes adaptar tu respuesta a ese país y responder estrictamente en ese idioma.\n"
+    elif language:
+        prompt += f"\nDebes responder estrictamente en el idioma {language}.\n"
+
+    prompt += f"""
 Usa SOLO esta información:
 {context}
 
@@ -123,11 +130,22 @@ No te quedes haciendo siempre la misma repregunta sobre el mismo punto.
 Termina con una pregunta breve que abra la conversación hacia otro aspecto relevante de la empresa.
 """
 
+    if language:
+        prompt += f"\n🚨 REGLA CRÍTICA: DEBES TRADUCIR Y RESPONDER EXCLUSIVAMENTE EN EL IDIOMA {language.upper()}. NO RESPONDAS EN ESPAÑOL. 🚨\n"
+
+    return prompt
+
 
 def _request_ollama(prompt, timeout):
     """
     Envía el prompt a Ollama y obtiene la respuesta
     """
+    print("\n" + "="*50)
+    print("🚀 PROMPT ENVIADO A OLLAMA:")
+    print("="*50)
+    print(prompt)
+    print("="*50 + "\n")
+    
     return requests.post(
         OLLAMA_URL,
         json={
@@ -144,7 +162,7 @@ def _request_ollama(prompt, timeout):
     )
 
 
-def generate_answer(question, context_chunks, conversation_history=None):
+def generate_answer(question, context_chunks, conversation_history=None, country=None, language=None, is_initial=False):
     """
     🎯 FUNCIÓN PRINCIPAL - Genera la respuesta del bot
     
@@ -155,13 +173,32 @@ def generate_answer(question, context_chunks, conversation_history=None):
     4. Si falla de nuevo → error message
     """
     
+    if is_initial:
+        # Prompt especial para generar el saludo inicial
+        prompt = "Eres un asistente experto de Colombia Comparte.\n"
+        if country and language:
+            prompt += f"El usuario se conecta desde el país {country} y prefiere comunicarse en el idioma {language}.\n"
+        prompt += f"Tu tarea es presentarte muy brevemente y darle una cálida bienvenida a Colombia Comparte en el idioma {language}, preguntándole en qué le puedes ayudar hoy."
+        if country:
+            prompt += f" Haz referencia a que estás listo para ayudarle desde {country}."
+        prompt += "\nNo añadas ninguna otra información. Solo escribe el saludo inicial corto."
+        if language:
+            prompt += f"\n🚨 REGLA CRÍTICA: DEBES ESCRIBIR EL SALUDO EXCLUSIVAMENTE EN EL IDIOMA {language.upper()}. NO RESPONDAS EN ESPAÑOL. 🚨"
+        
+        try:
+            response = _request_ollama(prompt, REQUEST_TIMEOUT)
+            response.raise_for_status()
+            return response.json()["response"]
+        except Exception as e:
+            return "!Hola! Soy tu asistente de Colombia Comparte. ¿En que puedo ayudarte?"
+
     # 🚫 FILTRO: Rechazar preguntas que no son sobre Colombia Comparte
     if _should_reject_question(question):
         return "Soy un asistente especializado en Colombia Comparte. No puedo ayudarte con eso. 😊\n\n¿Qué te gustaría saber sobre EDIFICA, NODUS o TOP SPEAKERS?"
 
     try:
         # Construir prompt NORMAL con contexto
-        prompt = _build_prompt(question, context_chunks, conversation_history, compact=False)
+        prompt = _build_prompt(question, context_chunks, conversation_history, compact=False, country=country, language=language)
         response = _request_ollama(prompt, REQUEST_TIMEOUT)
         response.raise_for_status()
         return response.json()["response"]
@@ -170,7 +207,7 @@ def generate_answer(question, context_chunks, conversation_history=None):
         # Si Ollama tardó mucho: FALLBACK con versión compacta
         try:
             short_history = (conversation_history or [])[-2:]
-            compact_prompt = _build_prompt(question, context_chunks[:2], short_history, compact=True)
+            compact_prompt = _build_prompt(question, context_chunks[:2], short_history, compact=True, country=country, language=language)
             response = _request_ollama(compact_prompt, FALLBACK_TIMEOUT)
             response.raise_for_status()
             return response.json()["response"]
